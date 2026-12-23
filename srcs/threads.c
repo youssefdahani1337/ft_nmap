@@ -60,7 +60,7 @@ static void	*worker(void *arg)
 	{
 		port_i = (int)(job / ctx->nb_scans);
 		slot = ctx->scan_slot[job % ctx->nb_scans];
-		if (scan_port(&w->sc, ctx->cfg->ports[port_i], g_scan_order[slot], &res) < 0)
+		if (scan_port(ctx->cfg, &w->sc, ctx->cfg->ports[port_i], g_scan_order[slot], &res) < 0)
 		{
 			if (set_error(ctx) < 0)
 				failed = 1;

@@ -6,7 +6,6 @@
 
 # define TCP_TIMEOUT_MS		500		/* wait for a reply this long per attempt */
 # define UDP_TIMEOUT_MS		1000	/* longer: hosts limit their ICMP errors to ~1/s */
-# define SCAN_RETRIES		1		/* extra attempts after the first one */
 # define SNAPLEN			256		/* enough for eth + ip + icmp + inner ip + l4 */
 # define PCAP_READ_MS		50		/* pcap read timeout (keeps loops responsive) */
 # define PCAP_BUFFER_SIZE	(256 * 1024)	/* per handle: 250 threads x 2MB default is too much */
@@ -55,7 +54,8 @@ t_result	parse_reply(const uint8_t *ip, size_t len, const t_probe *p);
 int			wait_reply(t_scanner *sc, const t_probe *p, int timeout_ms, t_result *out);
 
 /* scan.c */
-int			scan_port(t_scanner *sc, uint16_t dport, t_scan_type scan, t_result *out);
+int			scan_port(const t_nmap *cfg, t_scanner *sc, uint16_t dport, t_scan_type scan,
+				t_result *out);
 const char	*result_name(t_result r);
 
 #endif

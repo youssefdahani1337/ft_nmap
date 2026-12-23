@@ -59,7 +59,7 @@ analysis of the code in this repository plus a test run.
 | 10 | Conclusion, timing and the two output tables | ✅ 2026-10-22 |
 | 11 | Robustness review: every return value, frees, non-root | ✅ 2026-10-22 |
 | 12 | Full test campaign (thread counts, valgrind, helgrind) | ⬜ |
-| 13 | Bonus | ⬜ |
+| 13 | Bonus: `--dns`, `--open`, `--timeout`, `--retries`, `--output` | ✅ 2026-12-23 |
 
 ## 3. Code architecture (current files)
 

@@ -3,7 +3,7 @@ CC		= gcc
 CFLAGS	= -Wall -Wextra -Werror -Iincludes -pthread
 LDFLAGS	= -lpcap -pthread
 
-SRCS	= srcs/main.c srcs/parse_args.c 	srcs/packet.c srcs/capture.c srcs/scan.c srcs/threads.c
+SRCS	= srcs/main.c srcs/parse_args.c 	srcs/packet.c srcs/capture.c srcs/scan.c srcs/threads.c srcs/dns.c
 OBJDIR	= objs
 OBJS	= $(SRCS:srcs/%.c=$(OBJDIR)/%.o)
 LEGACY_OBJS	= $(SRCS:.c=.o)

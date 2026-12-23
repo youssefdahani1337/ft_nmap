@@ -207,16 +207,42 @@ fi
 FT_NMAP_PARSE_ONLY=1 timeout 30 $BIN --ip 127.0.0.1 --ports 80 > "$TMP/gate.txt" 2>&1; RC=$?
 [ $RC -eq 0 ] && ! grep -q "Scanning" "$TMP/gate.txt" && ok "FT_NMAP_PARSE_ONLY: parsing only, no packet sent" || bad "parse-only hook broken" "$(cat "$TMP/gate.txt")"
 
+echo "== bonus options =="
+timeout 60 $BIN --ip 127.0.0.1 --ports $P_TCP_OPEN-$P_CLOSED --scan SYN --open --output "$TMP/report.txt" > "$TMP/open.txt" 2>&1; RC=$?
+[ $RC -eq 0 ] && [ "$(conclusion "$TMP/open.txt" $P_TCP_OPEN)" == "Open" ] && [ -z "$(row "$TMP/open.txt" $P_CLOSED)" ] \
+	&& ok "--open: only the open port is shown" || bad "--open (rc=$RC)" "$(cat "$TMP/open.txt")"
+diff <(tables "$TMP/open.txt") <(tables "$TMP/report.txt") >/dev/null && grep -q "^Scan Configurations" "$TMP/report.txt" \
+	&& ok "--output: same tables in the file" || bad "--output" "$(cat "$TMP/report.txt")"
+timeout 60 $BIN --ip 127.0.0.1 --ports $P_CLOSED --scan SYN --open > "$TMP/none.txt" 2>&1
+grep -q "No open ports found" "$TMP/none.txt" && ok "--open: message when nothing is open" || bad "--open without open port" "$(cat "$TMP/none.txt")"
+timeout 60 $BIN --ip 127.0.0.1 --ports $P_CLOSED --scan SYN --output /dev/full > "$TMP/dfull.txt" 2>&1; RC=$?
+[ $RC -eq 255 ] && grep -q "error writing" "$TMP/dfull.txt" && ok "--output: full disk is an error" || bad "--output on a full disk (rc=$RC)" "$(cat "$TMP/dfull.txt")"
+timeout 60 $BIN --ip 127.0.0.1 --ports $P_CLOSED --scan SYN --output "$TMP/no/dir" > "$TMP/nodir.txt" 2>&1; RC=$?
+[ $RC -eq 255 ] && ! grep -q "Scanning" "$TMP/nodir.txt" && ok "--output: bad path fails before the scan" || bad "--output bad path (rc=$RC)" "$(cat "$TMP/nodir.txt")"
+timeout 60 $BIN --ip localhost --ports $P_CLOSED --scan SYN --dns > "$TMP/dns.txt" 2>&1
+grep -q "^Reverse DNS : " "$TMP/dns.txt" && grep -q "^All addresses of localhost : 127.0.0.1" "$TMP/dns.txt" \
+	&& ok "--dns: reverse name and addresses" || bad "--dns" "$(cat "$TMP/dns.txt")"
+if [ $HAVE_FW -eq 1 ]; then
+	# silent port: time = timeout x (1 + retries)
+	for c in "200 0 0.2" "200 4 1.0" "900 0 0.9"; do
+		set -- $c
+		timeout 60 $BIN --ip 127.0.0.1 --ports $P_TCP_DROP --scan SYN --timeout $1 --retries $2 > "$TMP/time.txt" 2>&1
+		TOOK=$(awk '/^Scan took/ {print $3}' "$TMP/time.txt")
+		awk -v t="$TOOK" -v w="$3" 'BEGIN {exit !(t >= w && t < w + 0.4)}' \
+			&& ok "--timeout $1 --retries $2: about $3 s ($TOOK)" || bad "--timeout $1 --retries $2 took $TOOK, want about $3"
+	done
+fi
+
 echo "== 6. memory and races (valgrind) =="
 if command -v valgrind >/dev/null; then
 	timeout 150 valgrind -q --suppressions=tests/valgrind.supp --leak-check=full --show-leak-kinds=all --error-exitcode=99 \
 		$BIN --ip 127.0.0.1 --ports $P_CLOSED,$P_UDP_OPEN --scan SYN/UDP --speedup 4 > "$TMP/vg.txt" 2>&1; RC=$?
-	if [ $RC -eq 99 ] || grep -qE "definitely lost|Invalid (read|write)|uninitialised" "$TMP/vg.txt"; then
+	if [ $RC -ne 0 ] || grep -qE "definitely lost|Invalid (read|write)|uninitialised" "$TMP/vg.txt"; then
 		bad "valgrind reports errors or leaks" "$(grep -vE '^(Scan|Target|No of|Scans|Scanning|180)' "$TMP/vg.txt" | head -20)"
 	else ok "valgrind: no leaks, no invalid access"; fi
 	timeout 150 valgrind -q --tool=helgrind --error-exitcode=99 \
 		$BIN --ip 127.0.0.1 --ports $P_TCP_OPEN-$P_UDP_OPEN --scan SYN/ACK/UDP --speedup 4 > "$TMP/hg.txt" 2>&1; RC=$?
-	[ $RC -ne 99 ] && ! grep -q "Possible data race" "$TMP/hg.txt" && ok "helgrind: no data race with 4 threads" \
+	[ $RC -eq 0 ] && ! grep -q "Possible data race" "$TMP/hg.txt" && ok "helgrind: no data race with 4 threads" \
 		|| bad "helgrind reports problems" "$(grep -vE '^(Scan|Target|No of|Scans|180)' "$TMP/hg.txt" | head -30)"
 else
 	skip "valgrind not installed"

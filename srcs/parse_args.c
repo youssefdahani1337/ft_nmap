@@ -1,4 +1,10 @@
 #include "../includes/ft_nmap.h"
+#include <sys/stat.h>
+
+/* Bonus options have no short form: values above any character */
+#define OPT_TIMEOUT	256
+#define OPT_RETRIES	257
+#define OPT_OUTPUT	258
 
 static const struct
 {
@@ -35,7 +41,13 @@ void	print_usage(FILE *fd)
 		" --ip      ip addresses to scan in dot format\n"
 		" --file    File name containing IP addresses to scan,\n"
 		" --speedup [250 max] number of parallel threads to use\n"
-		" --scan    SYN/NULL/FIN/XMAS/ACK/UDP\n", fd);
+		" --scan    SYN/NULL/FIN/XMAS/ACK/UDP\n"
+		"Bonus:\n"
+		" --dns     Print the DNS information of each target\n"
+		" --open    Show only the open ports\n"
+		" --timeout [10-10000] milliseconds to wait for each reply\n"
+		" --retries [0-10] extra attempts when there is no reply (default 1)\n"
+		" --output  Also write the report in this file (overwritten)\n", fd);
 }
 
 /* Single exit point for every error: same message, same code. */
@@ -244,11 +256,20 @@ static int	load_targets_file(t_nmap *cfg, const char *path)
 	return (ret);
 }
 
+/* Same file on the disk, even if the paths are written differently? */
+static int	same_file(const char *a, const char *b)
+{
+	struct stat	sa, sb;
+
+	return (stat(a, &sa) == 0 && stat(b, &sb) == 0
+		&& sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino);
+}
+
 /* ----------------------------------------------------------------- main -- */
 
 void	parse_args(int argc, char **argv, t_nmap *cfg)
 {
-	static const struct option	long_opts[] = {
+	const struct option	long_opts[] = {
 		{"help", no_argument, NULL, 'h'},
 		{"ports", required_argument, NULL, 'p'},
 		{"port", required_argument, NULL, 'p'},	/* alias: the subject uses both */
@@ -256,6 +277,11 @@ void	parse_args(int argc, char **argv, t_nmap *cfg)
 		{"file", required_argument, NULL, 'f'},
 		{"speedup", required_argument, NULL, 's'},
 		{"scan", required_argument, NULL, 'S'},
+		{"dns", no_argument, &cfg->dns, 1},			/* getopt_long sets the variable itself */
+		{"open", no_argument, &cfg->open_only, 1},
+		{"timeout", required_argument, NULL, OPT_TIMEOUT},
+		{"retries", required_argument, NULL, OPT_RETRIES},
+		{"output", required_argument, NULL, OPT_OUTPUT},
 		{NULL, 0, NULL, 0}
 	};
 	int		opt;
@@ -265,8 +291,10 @@ void	parse_args(int argc, char **argv, t_nmap *cfg)
 	int		file_given = 0;
 	int		speedup_given = 0;
 	int		scan_given = 0;
+	int		retries_given = 0;
 
 	memset(cfg, 0, sizeof(*cfg));
+	cfg->retries = DEFAULT_RETRIES;
 	optind = 1;
 	opterr = 1;
 	while ((opt = getopt_long(argc, argv, "hp:i:f:s:S:", long_opts, NULL)) != -1)
@@ -328,6 +356,43 @@ void	parse_args(int argc, char **argv, t_nmap *cfg)
 				fail(cfg);
 			scan_given = 1;
 			break ;
+		case 0:		/* --dns or --open: already stored by getopt_long */
+			break ;
+		case OPT_TIMEOUT:
+			if (cfg->timeout)
+			{
+				fprintf(stderr, "ft_nmap: --timeout specified more than once\n");
+				fail(cfg);
+			}
+			if (parse_long(optarg, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, &val) != 0)
+			{
+				fprintf(stderr, "ft_nmap: timeout must be a number between %d and %d\n", MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
+				fail(cfg);
+			}
+			cfg->timeout = (int)val;
+			break ;
+		case OPT_RETRIES:
+			if (retries_given)
+			{
+				fprintf(stderr, "ft_nmap: --retries specified more than once\n");
+				fail(cfg);
+			}
+			if (parse_long(optarg, 0, MAX_RETRIES, &val) != 0)
+			{
+				fprintf(stderr, "ft_nmap: retries must be a number between 0 and %d\n", MAX_RETRIES);
+				fail(cfg);
+			}
+			cfg->retries = (int)val;
+			retries_given = 1;
+			break ;
+		case OPT_OUTPUT:
+			if (cfg->output_arg)
+			{
+				fprintf(stderr, "ft_nmap: --output specified more than once\n");
+				fail(cfg);
+			}
+			cfg->output_arg = optarg;
+			break ;
 		default:	/* getopt_long already printed the error */
 			fail(cfg);
 		}
@@ -347,6 +412,13 @@ void	parse_args(int argc, char **argv, t_nmap *cfg)
 	if (cfg->ip_arg && cfg->file_arg)
 	{
 		fprintf(stderr, "ft_nmap: --ip and --file cannot be used at the same time\n");
+		fail(cfg);
+	}
+
+	/* --output would erase the list of targets */
+	if (cfg->file_arg && cfg->output_arg && same_file(cfg->file_arg, cfg->output_arg))
+	{
+		fprintf(stderr, "ft_nmap: --file and --output cannot be the same file\n");
 		fail(cfg);
 	}
 

@@ -96,7 +96,8 @@ main
          │           └─ wait_reply
          │               └─ drain_packets
          │                   └─ parse_reply
-         └─ print_results
+         ├─ get_dns_info  only with --dns
+         └─ print_report  → print_results
 ```
 
 ---
@@ -206,7 +207,7 @@ without root, the user gets one clear message instead of one per target. Then:
 
 ```c
 	for (size_t t = 0; t < cfg->nb_targets; t++)
-		if (scan_target(cfg, cfg->targets[t].addr, results) < 0)
+		if (scan_target(cfg, &cfg->targets[t], results, file) < 0)
 			ret = -1;
 ```
 
@@ -400,7 +401,7 @@ This is the heart of the program. Here is its logic without the details:
 
 ```text
 fill the probe (addresses, ports, scan type)
-twice at most:
+at most 1 + retries times (2 by default):
     build the packet
     send it
     wait for the reply
@@ -585,12 +586,25 @@ the others. For each port:
 The alignment uses this `printf` feature:
 
 ```c
-	printf("%*s%s\n", RESULTS_WIDTH - width, "", result_name(conclusion));
+	fprintf(fd, "%*s%s\n", RESULTS_WIDTH - width, "", result_name(conclusion));
 ```
 
 `%*s` takes the width from an argument. Printing an empty string with a width of
 10 prints 10 spaces. `width` is known because `printf()` returns the number of
 characters that it printed.
+
+### The bonus options
+
+| Option | Where it acts |
+|---|---|
+| `--dns` | `get_dns_info()` in [dns.c](srcs/dns.c) writes the text, `print_report()` prints it |
+| `--open` | `print_results()` skips the second table |
+| `--timeout`, `--retries` | `scan_port()` uses `cfg->timeout` and `cfg->retries` |
+| `--output` | `scan_target()` calls `print_report()` twice: with `stdout`, then with the file |
+
+This is why the printing functions take a `FILE *fd`: the same code writes on the
+screen and in the file. The file is opened before the scan, so a bad path fails
+at once.
 
 ---
 
@@ -677,7 +691,7 @@ is why `test_reply.c` can test it without root.
 
 | I want to... | Look at |
 |---|---|
-| Change the timeouts or the number of tries | `TCP_TIMEOUT_MS`, `UDP_TIMEOUT_MS`, `SCAN_RETRIES` in `scan.h` |
+| Change the timeouts or the number of tries | `--timeout` and `--retries`, or their defaults: `TCP_TIMEOUT_MS`, `UDP_TIMEOUT_MS` in `scan.h`, `DEFAULT_RETRIES` in `ft_nmap.h` |
 | Add an option | `long_opts` and the `switch` in `parse_args()`, a field in `t_nmap`, and `print_usage()` |
 | Change the table | `print_port_row()` and `print_table()` in `main.c` |
 | Change the order of the conclusions | `get_conclusion()` in `main.c` |
@@ -750,10 +764,11 @@ would be as slow as one.
 
 ### Three exercises
 
-1. Change `SCAN_RETRIES` to 0, scan a silent port and compare the time.
+1. Scan a silent port with `--retries 0`, then with `--retries 3`, and compare the
+   time. Find where `scan_port()` uses the value.
 2. In `scan_port()`, print the source port of each probe, and find the same ports
    with `tcpdump`.
 3. Explain the whole path of a UDP probe to a closed port, aloud, without looking
    at the code. If you can do it, you are ready for the defense.
 
-Undo your changes after exercises 1 and 2.
+Undo your changes after exercise 2.

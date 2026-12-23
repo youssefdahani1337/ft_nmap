@@ -3,8 +3,9 @@
 `ft_nmap` is a Linux IPv4 port scanner written in C. It uses raw sockets to
 send probes, libpcap to capture replies, and pthreads to distribute scan jobs.
 The project implements the mandatory scan types only: SYN, NULL, FIN, XMAS,
-ACK, and UDP. DNS/version detection, OS detection, evasion, and spoofing are
-outside the project scope.
+ACK, and UDP. Version detection, OS detection, evasion, and spoofing are
+outside the project scope. The bonus options are listed in
+[Bonus options](#bonus-options).
 
 The detailed design is documented in [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -83,6 +84,26 @@ sudo ./ft_nmap --file tests/ips.txt --ports 1-128 --scan SYN/ACK/UDP --speedup 4
 accepts one address or hostname per line; blank lines and lines beginning with
 `#` are ignored. The two target options are mutually exclusive.
 
+## Bonus Options
+
+They are all optional. Without them, the program behaves as in the mandatory part.
+
+| Option | Effect |
+| --- | --- |
+| `--dns` | Print the reverse DNS name of the target and, when a hostname was given, all its IPv4 addresses |
+| `--open` | Show only the open ports |
+| `--timeout MS` | Wait for each reply this long, from 10 to 10000 ms (default: 500 for TCP, 1000 for UDP) |
+| `--retries N` | Extra attempts when there is no reply, from 0 to 10 (default: 1) |
+| `--output FILE` | Also write the report in `FILE`. An existing file is overwritten |
+
+```sh
+sudo ./ft_nmap --ip localhost --ports 1-1024 --scan SYN --speedup 100 \
+	--dns --open --timeout 300 --retries 2 --output report.txt
+```
+
+A short timeout is faster, but a slow reply is then missed and the port looks
+filtered. A silent port takes `timeout x (1 + retries)`.
+
 ## Output And Results
 
 The report prints the configuration, target, number of ports, requested scans,
@@ -136,7 +157,7 @@ transmission is not needed:
 make test
 ```
 
-This runs packet-builder tests, reply-parser tests, 45 extended edge cases,
+This runs packet-builder tests, reply-parser tests, 60 extended edge cases,
 and the existing parser suite. The live suite starts local TCP/UDP services,
 checks packet flags and checksums, exercises firewall behavior, compares
 thread counts, and runs Valgrind/Helgrind when available:

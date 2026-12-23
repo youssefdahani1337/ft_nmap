@@ -77,6 +77,23 @@ t "directory target rejected"    255 "cannot open|error reading|no valid target"
 t "file with explicit scan"      0 "performed : ACK$" --file "$TMP/one.txt" --scan ACK
 t "parse-only sends no packets"  0 "No of Ports to scan : 1" --ip 127.0.0.1 --ports 80
 
+echo "== bonus options =="
+t "help shows the bonus"   0 "[-]-retries" --help
+t "timeout"                0 "Timeout : 200 ms" --ip 127.0.0.1 --timeout 200
+t "timeout too small"      255 "between 10 and 10000" --ip 127.0.0.1 --timeout 9
+t "timeout too big"        255 "between 10 and 10000" --ip 127.0.0.1 --timeout 10001
+t "timeout not a number"   255 "between 10 and 10000" --ip 127.0.0.1 --timeout 1s
+t "duplicate --timeout"    255 "more than once" --ip 127.0.0.1 --timeout 20 --timeout 30
+t "retries zero"           0 "Retries : 0" --ip 127.0.0.1 --retries 0
+t "retries too big"        255 "between 0 and 10" --ip 127.0.0.1 --retries 11
+t "retries negative"       255 "between 0 and 10" --ip 127.0.0.1 --retries -1
+t "duplicate --retries"    255 "more than once" --ip 127.0.0.1 --retries 1 --retries 1
+t "duplicate --output"     255 "more than once" --ip 127.0.0.1 --output "$TMP/a" --output "$TMP/b"
+t "missing --output value" 255 "requires an argument" --ip 127.0.0.1 --output
+t "output = target file"   255 "cannot be the same file" --file "$TMP/one.txt" --output "$TMP/./one.txt"
+t "open takes no value"    255 "doesn't allow an argument" --ip 127.0.0.1 --open=1
+t "open and dns accepted"  0 "Ports to scan : 1$" --ip 127.0.0.1 --ports 80 --open --dns
+
 echo
 echo "Result: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

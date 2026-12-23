@@ -26,6 +26,13 @@
 # define DEFAULT_PORT_LAST  1024
 # define EXIT_FAILURE_CODE  255
 
+/* Bonus options */
+# define DEFAULT_RETRIES    1		/* extra attempts after the first one */
+# define MAX_RETRIES        10
+# define MIN_TIMEOUT_MS     10
+# define MAX_TIMEOUT_MS     10000
+# define DNS_INFO_LEN       4096
+
 /* Scan types are bit flags, so several can be combined: SCAN_SYN | SCAN_UDP */
 typedef enum e_scan_type
 {
@@ -61,6 +68,11 @@ typedef struct s_nmap
 	int			nb_ports;
 	uint8_t		scans;					/* OR of t_scan_type flags */
 	int			speedup;				/* number of threads (0 = no thread) */
+	const char	*output_arg;			/* --output: also write the report in this file */
+	int			timeout;				/* --timeout in ms (0 = default of each protocol) */
+	int			retries;				/* --retries: extra attempts per probe */
+	int			open_only;				/* --open: hide the ports that are not open */
+	int			dns;					/* --dns: print the DNS information */
 }	t_nmap;
 
 /* parse_args.c */
@@ -69,5 +81,8 @@ void		free_config(t_nmap *cfg);
 void		print_usage(FILE *fd);
 void		exit_error(int code);
 const char	*scan_name(t_scan_type type);
+
+/* dns.c */
+void		get_dns_info(const t_target *target, char *buf, size_t size);
 
 #endif

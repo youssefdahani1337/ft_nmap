@@ -41,6 +41,7 @@ the next target.
 | `srcs/capture.c` | Interface discovery, libpcap configuration, link-layer offsets, BPF filtering, nonblocking capture, timeout polling, and TCP/UDP/ICMP reply parsing. |
 | `srcs/scan.c` | Per-probe lifecycle, source-port allocation, retransmission, timeout mapping, and scan-specific no-reply results. |
 | `srcs/threads.c` | Worker allocation, job queue synchronization, per-thread scanner ownership, result writes, joins, and failure propagation. |
+| `srcs/dns.c` | Bonus `--dns`: reverse name and IPv4 addresses of a target. |
 | `includes/ft_nmap.h` | CLI constants, scan flags, targets, and global configuration. |
 | `includes/packet.h` | Packet-builder and raw-socket interfaces. |
 | `includes/scan.h` | Scanner state, probe state, result values, and capture interfaces. |
@@ -107,8 +108,9 @@ and direct replies addressed to another local IP are rejected rather than
 classified as scan results.
 
 Capture is nonblocking and uses `poll()` with a monotonic deadline. This keeps
-an idle interface from blocking a worker forever. Each probe gets one retry
-(500 ms per attempt for TCP, 1000 ms for UDP) and then maps silence according to the scan type.
+an idle interface from blocking a worker forever. By default each probe gets
+one retry (500 ms per attempt for TCP, 1000 ms for UDP); `--timeout` and
+`--retries` change these values. The worker then maps silence according to the scan type.
 
 ## Scan Result Rules
 

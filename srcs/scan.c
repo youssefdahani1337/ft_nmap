@@ -33,7 +33,8 @@ static t_result	no_reply_result(t_scan_type scan)
 
 /* Probe ONE port with ONE scan type. Returns 0 and sets *out, or -1 on error.
 ** Retransmissions reuse the same source port. */
-int	scan_port(t_scanner *sc, uint16_t dport, t_scan_type scan, t_result *out)
+int	scan_port(const t_nmap *cfg, t_scanner *sc, uint16_t dport, t_scan_type scan,
+		t_result *out)
 {
 	t_probe	p;
 	uint8_t	buf[PROBE_BUF_LEN];
@@ -50,7 +51,9 @@ int	scan_port(t_scanner *sc, uint16_t dport, t_scan_type scan, t_result *out)
 	p.scan = scan;
 	sock = (scan == SCAN_UDP) ? sc->udp_sock : sc->tcp_sock;
 	timeout = (scan == SCAN_UDP) ? UDP_TIMEOUT_MS : TCP_TIMEOUT_MS;
-	for (int attempt = 0; attempt <= SCAN_RETRIES; attempt++)
+	if (cfg->timeout > 0)
+		timeout = cfg->timeout;
+	for (int attempt = 0; attempt <= cfg->retries; attempt++)
 	{
 		if (scan == SCAN_UDP)
 			len = build_udp(buf, p.src, p.dst, p.sport, p.dport);
