@@ -77,8 +77,10 @@ constructs only the transport header:
   matchable.
 
 The destination port is stored in the transport header because raw sockets are
-used without `IP_HDRINCL`. A failed socket or `sendto()` call aborts the scan
-cleanly and closes owned resources.
+used without `IP_HDRINCL`. A failed socket call aborts the scan of the
+target cleanly and closes owned resources. A `sendto()` error about one packet
+only (local firewall, no route, full queue) counts as a lost probe: the port is
+handled as silent and the scan goes on.
 
 ## Capture And Reply Matching
 
@@ -86,7 +88,9 @@ Each worker owns one pcap handle plus one raw TCP socket and one raw UDP socket.
 The handle is opened before that worker sends a probe. The capture filter accepts
 ICMP errors and TCP/UDP packets addressed to the worker's source-port range.
 
-The interface is found from the selected source IPv4 address. The parser gets
+The interface is found from the selected source IPv4 address. When the target is
+one of our own addresses, the capture uses `lo`, because Linux routes these
+packets through loopback. The parser gets
 the link-layer offset from `pcap_datalink()` instead of assuming Ethernet:
 
 - Ethernet: 14 bytes
@@ -103,8 +107,8 @@ and direct replies addressed to another local IP are rejected rather than
 classified as scan results.
 
 Capture is nonblocking and uses `poll()` with a monotonic deadline. This keeps
-an idle interface from blocking a worker forever. Each probe gets one retry and
-then maps silence according to the scan type.
+an idle interface from blocking a worker forever. Each probe gets one retry
+(500 ms per attempt for TCP, 1000 ms for UDP) and then maps silence according to the scan type.
 
 ## Scan Result Rules
 
@@ -124,7 +128,7 @@ probe deadline expires.
 When multiple scan types produce results for one port, the report applies:
 
 ```text
-Open > Unfiltered > Filtered > Open|Filtered > Closed
+Open > Closed (TCP) > Filtered > Open|Filtered > Closed (UDP) > Unfiltered
 ```
 
 ## Threading Model

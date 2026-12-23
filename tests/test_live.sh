@@ -8,7 +8,7 @@
 BIN=./ft_nmap
 PASS=0; FAIL=0; SKIP=0
 TMP=$(mktemp -d)
-PIDS=(); RULES=()
+PIDS=(); RULES=(); OUT_RULE=""
 
 # Ports used (all below 33000, our source-port range starts at 33000)
 P_TCP_OPEN=18000; P_CLOSED=18001; P_TCP_DROP=18002; P_UDP_OPEN=18003
@@ -19,6 +19,7 @@ bad()  { printf "  [FAIL] %s\n" "$1"; [ -n "$2" ] && printf "%s\n" "$2" | sed 's
 skip() { printf "  [SKIP] %s\n" "$1"; SKIP=$((SKIP+1)); }
 
 cleanup() {
+	[ -n "$OUT_RULE" ] && iptables -D OUTPUT $OUT_RULE 2>/dev/null
 	for r in "${RULES[@]}"; do iptables -D INPUT $r 2>/dev/null; done
 	for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
 	rm -rf "$TMP"
@@ -28,12 +29,25 @@ trap cleanup EXIT
 add_rule() { iptables -A INPUT $1 2>/dev/null && RULES+=("$1"); }
 
 # row <file> <port> -> "SYN(Open) NULL(...) ..." for that port
-# New format includes service name and conclusion; extract just the results
-row() { awk -v p="$2" '$1==p {$1=""; $2=""; $(NF)=""; sub(/^ +/, ""); sub(/ +$/, ""); print}' "$1"; }
+# A port can use several lines (3 results per line): join its results
+row() {
+	awk -v p="$2" '/^$/ {on=0} /^[0-9]+ / {on=($1==p)}
+		on {for (i=1; i<=NF; i++) if ($i ~ /\(/) s = s (s ? " " : "") $i} END {print s}' "$1"
+}
+# conclusion <file> <port> -> last word of the last line of that port
+conclusion() { awk -v p="$2" '/^$/ {on=0} /^[0-9]+ / {on=($1==p)} on {c=$NF} END {print c}' "$1"; }
+# tables <file> -> the result tables only (no duration, no thread count)
+tables() { sed -n '/^IP address/,$p' "$1"; }
 
 check_row() {   # check_row <file> <port> <expected> <label>
 	local got; got=$(row "$1" "$2")
 	if [ "$got" == "$3" ]; then ok "$4"; else bad "$4" "expected: $3
+got:      $got"; fi
+}
+
+check_conclusion() {   # check_conclusion <file> <port> <expected>
+	local got; got=$(conclusion "$1" "$2")
+	if [ "$got" == "$3" ]; then ok "port $2 concluded $3"; else bad "conclusion of port $2" "expected: $3
 got:      $got"; fi
 }
 
@@ -99,6 +113,14 @@ else
 	for n in "TCP DROP" "UDP DROP" "UDP REJECT" "TCP REJECT"; do skip "$n firewall case (no iptables)"; done
 fi
 
+check_conclusion "$TMP/full.txt" $P_TCP_OPEN Open
+check_conclusion "$TMP/full.txt" $P_CLOSED Closed
+check_conclusion "$TMP/full.txt" $P_UDP_OPEN Open
+if [ $HAVE_FW -eq 1 ]; then
+	check_conclusion "$TMP/full.txt" $P_TCP_DROP Filtered
+	check_conclusion "$TMP/full.txt" $P_TCP_REJECT Filtered
+fi
+
 echo "== 2. output options =="
 timeout 60 $BIN --ip 127.0.0.1 --ports $P_UDP_OPEN,$P_CLOSED --scan UDP/SYN > "$TMP/sub.txt" 2>&1
 check_row "$TMP/sub.txt" $P_CLOSED   "SYN(Closed) UDP(Closed)" "--scan UDP/SYN: only those scans, printed SYN first"
@@ -113,6 +135,18 @@ else
 fi
 timeout 60 $BIN --ip localhost --ports $P_CLOSED --scan ack > "$TMP/host.txt" 2>&1
 check_row "$TMP/host.txt" $P_CLOSED "ACK(Unfiltered)" "hostname 'localhost' + lowercase scan name work"
+check_conclusion "$TMP/host.txt" $P_CLOSED Unfiltered
+timeout 60 $BIN --ip 127.0.0.1 --ports 33000 --scan UDP > "$TMP/self.txt" 2>&1
+check_row "$TMP/self.txt" 33000 "UDP(Closed)" "UDP port equal to our first source port: own probe is not a reply"
+timeout 60 $BIN --ip 0.0.0.0 --ports $P_CLOSED --scan SYN > "$TMP/any.txt" 2>&1
+check_row "$TMP/any.txt" $P_CLOSED "SYN(Closed)" "0.0.0.0 scans this machine"
+MYIP=$(ip -4 -o addr show scope global 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4; exit}')
+if [ -n "$MYIP" ]; then
+	timeout 60 $BIN --ip "$MYIP" --ports $P_CLOSED --scan SYN/UDP > "$TMP/own.txt" 2>&1
+	check_row "$TMP/own.txt" $P_CLOSED "SYN(Closed) UDP(Closed)" "own interface address ($MYIP) is captured on lo"
+else
+	skip "own interface address (no interface except lo)"
+fi
 
 echo "== 3. packets on the wire (raw sniffer on lo) =="
 if python3 tests/capture_check.py 6 $P_CLOSED > "$TMP/cap.txt" 2>&1 &
@@ -133,13 +167,13 @@ fi
 
 echo "== 4. threads (--speedup) =="
 # results must not depend on the thread count; reference = the full scan above (speedup 0)
-grep -E '^180' "$TMP/full.txt" > "$TMP/ref.txt"
+tables "$TMP/full.txt" > "$TMP/ref.txt"
 for n in 1 7 70 250; do
 	timeout 200 $BIN --ip 127.0.0.1 --ports $PORTS --speedup $n > "$TMP/t$n.txt" 2>&1; RC=$?
-	if [ $RC -eq 0 ] && diff -q "$TMP/ref.txt" <(grep -E '^180' "$TMP/t$n.txt") >/dev/null; then
+	if [ $RC -eq 0 ] && diff -q "$TMP/ref.txt" <(tables "$TMP/t$n.txt") >/dev/null; then
 		ok "--speedup $n: same results as --speedup 0 ($(grep -o 'took [0-9.]*' "$TMP/t$n.txt") s)"
 	else
-		bad "--speedup $n: results differ or rc=$RC" "$(diff "$TMP/ref.txt" <(grep -E '^180' "$TMP/t$n.txt"); tail -3 "$TMP/t$n.txt")"
+		bad "--speedup $n: results differ or rc=$RC" "$(diff "$TMP/ref.txt" <(tables "$TMP/t$n.txt"); tail -3 "$TMP/t$n.txt")"
 	fi
 done
 T0=$(grep -o 'took [0-9]*' "$TMP/full.txt" | grep -o '[0-9]*$'); T70=$(grep -o 'took [0-9]*' "$TMP/t70.txt" | grep -o '[0-9]*$')
@@ -150,6 +184,18 @@ timeout 200 $BIN --file tests/ips.txt --ports $P_CLOSED --scan SYN --speedup 3 >
 	|| bad "--file scan" "$(cat "$TMP/file.txt")"
 
 echo "== 5. error paths =="
+printf '255.255.255.255\n127.0.0.1\n' > "$TMP/targets.txt"
+timeout 30 $BIN --file "$TMP/targets.txt" --ports $P_CLOSED --scan SYN > "$TMP/next.txt" 2>&1; RC=$?
+[ $RC -eq 255 ] && [ "$(row "$TMP/next.txt" $P_CLOSED)" == "SYN(Closed)" ] \
+	&& ok "--file: a failing target does not stop the next one" || bad "--file with a failing target (rc=$RC)" "$(cat "$TMP/next.txt")"
+if [ $HAVE_FW -eq 1 ]; then
+	OUT_RULE="-o lo -p tcp --dport $P_TCP_DROP -j DROP"
+	iptables -A OUTPUT $OUT_RULE
+	timeout 30 $BIN --ip 127.0.0.1 --ports $P_CLOSED-$P_TCP_DROP --scan SYN > "$TMP/out.txt" 2>&1; RC=$?
+	iptables -D OUTPUT $OUT_RULE; OUT_RULE=""
+	[ $RC -eq 0 ] && [ "$(row "$TMP/out.txt" $P_CLOSED)" == "SYN(Closed)" ] && [ "$(row "$TMP/out.txt" $P_TCP_DROP)" == "SYN(Filtered)" ] \
+		&& ok "probe blocked by a local firewall: port Filtered, scan goes on" || bad "blocked probe (rc=$RC)" "$(cat "$TMP/out.txt")"
+fi
 if command -v setpriv >/dev/null; then
 	timeout 30 setpriv --reuid=65534 --regid=65534 --clear-groups $BIN --ip 127.0.0.1 --ports 80 --scan SYN > "$TMP/nr.txt" 2>&1; RC=$?
 	[ $RC -eq 255 ] && ok "non-root: exit code 255" || bad "non-root: exit code $RC (want 255)" "$(cat "$TMP/nr.txt")"

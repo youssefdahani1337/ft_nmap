@@ -39,13 +39,17 @@ int	scan_port(t_scanner *sc, uint16_t dport, t_scan_type scan, t_result *out)
 	uint8_t	buf[PROBE_BUF_LEN];
 	size_t	len;
 	int		sock;
+	int		timeout;
 
 	p.src = sc->src;
 	p.dst = sc->dst;
 	p.sport = next_sport(sc);
+	if (p.sport == dport)	/* on loopback we would take our own probe for a reply */
+		p.sport = next_sport(sc);
 	p.dport = dport;
 	p.scan = scan;
 	sock = (scan == SCAN_UDP) ? sc->udp_sock : sc->tcp_sock;
+	timeout = (scan == SCAN_UDP) ? UDP_TIMEOUT_MS : TCP_TIMEOUT_MS;
 	for (int attempt = 0; attempt <= SCAN_RETRIES; attempt++)
 	{
 		if (scan == SCAN_UDP)
@@ -54,7 +58,7 @@ int	scan_port(t_scanner *sc, uint16_t dport, t_scan_type scan, t_result *out)
 			len = build_tcp(buf, p.src, p.dst, p.sport, p.dport, scan);
 		if (len == 0 || send_probe(sock, p.dst, buf, len) < 0)
 			return (-1);
-		if (wait_reply(sc, &p, SCAN_TIMEOUT_MS, out) < 0)
+		if (wait_reply(sc, &p, timeout, out) < 0)
 			return (-1);
 		if (*out != RES_NONE)
 			return (0);

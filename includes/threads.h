@@ -7,6 +7,8 @@
 # define SPORT_FIRST	33000	/* source ports used by our probes: */
 # define SPORT_LAST		64999	/* split into one range per thread */
 
+# define PROGRESS_DOTS	50		/* at most this many dots while scanning */
+
 /* Results of one port, one slot per scan type (indexed like g_scan_order).
 ** Slots of scans that were not requested stay RES_NONE. */
 typedef struct s_port_result

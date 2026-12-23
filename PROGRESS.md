@@ -69,7 +69,7 @@ analysis of the code in this repository plus a test run.
 | `srcs/parse_args.c` | `parse_args` (returns void and exits by itself on error), `parse_ports` (dedup and sort through `seen[65536]`), `parse_scans` (separators `/` `,` and space, case-insensitive), `add_target` (`getaddrinfo` AF_INET), `load_targets_file`, `free_config`, `print_usage(FILE*)`, `exit_error(code)`, `scan_name`. All errors go through `fail(cfg)`, which calls `free_config` and then `exit_error(255)`. |
 | `includes/packet.h`, `srcs/packet.c` | `checksum` (RFC 1071), `l4_checksum` (with the pseudo-header), `build_tcp` (20 bytes, random seq, window 1024, flags chosen by scan type), `build_udp` (8 bytes, empty; a checksum of 0 is sent as 0xFFFF), `get_source_ip` (UDP connect plus getsockname), `open_raw_socket` (prints a "try sudo" hint), `send_probe` (sendto, port 0) |
 | `includes/scan.h`, `srcs/capture.c` | `t_result`, `t_probe`, `t_scanner` (one pcap handle plus TCP and UDP raw sockets each). `scanner_init(sc, dst, sport_base)` finds the device from the source IP, opens pcap **before sending**, gets the link header length from `pcap_datalink` and sets the BPF filter `icmp or (src host DST and (tcp or udp))`, in **non-blocking mode with poll()**. `parse_reply` is bounds-checked and matches ICMP errors through the quoted inner header. Also `wait_reply` / `drain_packets`. |
-| `srcs/scan.c` | `scan_port(sc, dport, scan, &res)`: a unique source port per probe (wraps at 65000), one retry on the same port, a 1 s timeout per attempt, and `no_reply_result`. Also `result_name`. |
+| `srcs/scan.c` | `scan_port(sc, dport, scan, &res)`: a unique source port per probe (wraps at 65000), one retry on the same port, a timeout per attempt of 500 ms (TCP) or 1 s (UDP), and `no_reply_result`. Also `result_name`. |
 | `includes/threads.h`, `srcs/threads.c` | The thread engine: `run_scan(cfg, dst, results)` fills one `t_port_result` per port (see §6). |
 | `srcs/main.c` | Prints the "Scan Configurations" block. `scan_all()` always runs: it scans **every** target with `run_scan`, prints `Scanning IP (name)..`, `Scan took X secs`, then raw `PORT SYN(Open) ...` lines (temporary `print_raw()`, until the output step). Test hook: if `FT_NMAP_PARSE_ONLY` is set, it stops after the config, so `test_parse.sh` runs without root. |
 | `tests/valgrind.supp` | Suppresses a libpcap false positive (the `pcap_findalldevs` Bluetooth ioctl) |
@@ -101,7 +101,7 @@ closed and DROP ports all gave the expected rows.
 - `getopt_long` with short options **enabled**: `"hp:i:f:s:S:"`, so `-p`, `-i`, `-f`, `-s` and `-S` work. The user chose this, and the tests accept `-p` and `-s -S` and reject `-z`.
 - `--ip` together with `--file` is an **error**, with the message `--ip and --file cannot be used at the same time` (the user's wording).
 - **Reversed ranges (`80-10`) are rejected**. Claude recommended keeping this strict, and the user didn't ask to change it. The swap alternative is documented in the conversation if it's ever needed.
-- If `--ports` is given more than once, the last one wins.
+- An option given more than once is an error.
 - `70-90` counts 21 ports (both ends included). The subject's example says 20, which looks like a miscount in the subject.
 - IPv6 is rejected (the subject says IPv4 only).
 - A bad `--ip` is a fatal error. A bad line in `--file` prints a warning and is skipped, and it's an error only if no valid target is left.
@@ -114,7 +114,7 @@ closed and DROP ports all gave the expected rows.
 - TCP and UDP builders live in `packet.c` as separate functions. Claude offered to split them into `checksum.c`, `tcp.c`, `udp.c` and `net.c`, but **the user never answered**, so this is optional.
 
 **Scanning**
-- One probe, then wait (1 s), retransmit once, then apply the no-reply rule. The speed has to come from threads, not from nmap-style congestion windows. A sender and receiver split with a pending-probe table was mentioned as a possible later optimisation.
+- One probe, then wait (500 ms for TCP, 1 s for UDP), retransmit once, then apply the no-reply rule. The speed has to come from threads, not from nmap-style congestion windows. A sender and receiver split with a pending-probe table was mentioned as a possible later optimisation.
 - Source ports are 33000 and up. The live tests use ports 18000-18006, below that range, on purpose.
 
 ## 5. Bugs and lessons from the conversation
@@ -139,7 +139,7 @@ Implemented in `includes/threads.h` and `srcs/threads.c`, following the agreed d
 
 Measured on loopback (inside `unshare -rn`):
 - The default scan (1024 ports × 6 scans) with `--speedup 250` takes about **1 s**, using about 68 MB RSS.
-- The `test_live.sh` ports: 18 s with speedup 0 or 1, 4 s with 7, and 2 s with 70 or 250. The 2 s floor is the silent probes: 1 s timeout plus one retry.
+- The `test_live.sh` ports: 10 s with speedup 0 or 1, 3 s with 7, and 2 s with 70 or 250. The 2 s floor is the silent UDP probes: 1 s timeout plus one retry.
 - UDP on closed ports is limited by the kernel's ICMP rate limiting, which affects real nmap too.
 
 ## 7. Service Names (step 9, DONE 2026-10-22)
@@ -154,9 +154,7 @@ Implemented in `srcs/main.c`:
 
 Implemented in `srcs/main.c`:
 - **`get_conclusion()`**: Determines Open/Filtered/Closed based on scan results
-  - Open if any scan says Open
-  - Filtered if SYN (index 0) says Filtered
-  - Otherwise Closed
+  - Priority: Open > Closed (TCP) > Filtered > Open|Filtered > Closed (UDP) > Unfiltered
 - **`print_results()`**: Outputs IP address followed by two tables
 - **`print_table()`**: Formats separate tables for Open vs Closed/Filtered/Unfiltered
 - **`print_port_row()`**: Formats one port with all scan results and conclusion

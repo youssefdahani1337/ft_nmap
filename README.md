@@ -83,13 +83,6 @@ sudo ./ft_nmap --file tests/ips.txt --ports 1-128 --scan SYN/ACK/UDP --speedup 4
 accepts one address or hostname per line; blank lines and lines beginning with
 `#` are ignored. The two target options are mutually exclusive.
 
-For each port, the report uses the service name from the system service table
-and falls back to `Unassigned`. The conclusion priority is:
-`Open > Unfiltered > Filtered > Open|Filtered > Closed`.
-
-Targets are IPv4 addresses or IPv4-resolvable hostnames. File input accepts
-one target per line; blank lines and lines beginning with `#` are ignored.
-
 ## Output And Results
 
 The report prints the configuration, target, number of ports, requested scans,
@@ -101,11 +94,18 @@ For a port scanned with multiple methods, the final conclusion uses this
 priority:
 
 ```text
-Open > Unfiltered > Filtered > Open|Filtered > Closed
+Open > Closed (TCP) > Filtered > Open|Filtered > Closed (UDP) > Unfiltered
 ```
 
 The port is placed in the `Open ports` table only when the final conclusion is
 `Open`; all other conclusions appear in the second table.
+
+If one target of a file cannot be scanned, the error is printed, the next
+targets are still scanned, and the exit status is `255`.
+
+Linux hosts limit how many ICMP errors they send (about one per second). A fast
+UDP scan of a remote host can therefore show closed ports as `Open|Filtered`.
+Use a low `--speedup` when UDP accuracy matters.
 
 ## Privileges
 

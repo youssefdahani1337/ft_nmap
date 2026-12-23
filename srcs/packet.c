@@ -152,6 +152,16 @@ int	open_raw_socket(int proto)
 	return (fd);
 }
 
+/* Errors about ONE packet (blocked by a local firewall, no route, full queue):
+** the probe is lost, but the scan can go on. */
+static int	is_lost_probe(int err)
+{
+	return (err == EPERM || err == EACCES || err == EHOSTUNREACH
+		|| err == ENETUNREACH || err == ENOBUFS);
+}
+
+/* Returns 0, or -1 on a fatal error. A lost probe is not fatal: no reply will
+** come, so it is handled like any other silent port. */
 int	send_probe(int sock, struct in_addr dst, const uint8_t *buf, size_t len)
 {
 	struct sockaddr_in	to;
@@ -163,6 +173,8 @@ int	send_probe(int sock, struct in_addr dst, const uint8_t *buf, size_t len)
 	sent = sendto(sock, buf, len, 0, (struct sockaddr *)&to, sizeof(to));
 	if (sent < 0)
 	{
+		if (is_lost_probe(errno))
+			return (0);
 		perror("ft_nmap: sendto");
 		return (-1);
 	}

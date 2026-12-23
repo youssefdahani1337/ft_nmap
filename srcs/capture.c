@@ -137,7 +137,13 @@ int	scanner_init(t_scanner *sc, struct in_addr dst, uint16_t sport_base,
 	sc->base_port = sport_base;
 	sc->last_port = (uint16_t)(sport_base + (sport_count ? sport_count - 1 : 0));
 	sc->next_sport = sport_base;
-	if (get_source_ip(dst, &sc->src) < 0 || find_device(sc->src, sc->dev, sizeof(sc->dev)) < 0)
+	if (get_source_ip(dst, &sc->src) < 0)
+		return (-1);
+	/* Our own address: Linux sends these packets through "lo", even if the
+	** address belongs to another interface (eth0, wlan0...) */
+	if (sc->src.s_addr == dst.s_addr)
+		snprintf(sc->dev, sizeof(sc->dev), "lo");
+	else if (find_device(sc->src, sc->dev, sizeof(sc->dev)) < 0)
 		return (-1);
 	sc->handle = open_handle(sc->dev);
 	if (!sc->handle)

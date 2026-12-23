@@ -196,6 +196,8 @@ static int	add_target(t_nmap *cfg, const char *name)
 	if (!cfg->targets[cfg->nb_targets].name)
 		return (freeaddrinfo(res), perror("ft_nmap: strdup"), -1);
 	cfg->targets[cfg->nb_targets].addr = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
+	if (cfg->targets[cfg->nb_targets].addr.s_addr == htonl(INADDR_ANY))	/* 0.0.0.0 = this machine */
+		cfg->targets[cfg->nb_targets].addr.s_addr = htonl(INADDR_LOOPBACK);
 	cfg->nb_targets++;
 	freeaddrinfo(res);
 	return (0);

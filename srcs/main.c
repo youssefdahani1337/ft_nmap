@@ -3,6 +3,10 @@
 #include <sys/time.h>
 #include <netdb.h>
 
+#define SCANS_PER_LINE	3
+#define RESULTS_WIDTH	56	/* 3 results at their longest fit in it */
+#define TABLE_WIDTH		105
+
 static void	print_config(const t_nmap *cfg)
 {
 	printf("Scan Configurations\n");
@@ -26,49 +30,67 @@ static int	now_sec(double *seconds)
 	return (0);
 }
 
-/* Get service name for a port, or "Unassigned" if not found */
+/* Get service name for a port, or "Unassigned" if not found.
+** TCP names first; the UDP name is used when UDP is scanned and TCP has none. */
 static const char	*get_service_name(uint16_t port, const t_nmap *cfg)
 {
-	struct servent	*se;
-	const char	*proto = (cfg->scans == SCAN_UDP) ? "udp" : "tcp";
+	struct servent	*se = NULL;
 
-	se = getservbyport(htons(port), proto);
+	if (cfg->scans != SCAN_UDP)
+		se = getservbyport(htons(port), "tcp");
+	if (!se && (cfg->scans & SCAN_UDP))
+		se = getservbyport(htons(port), "udp");
 	return (se ? se->s_name : "Unassigned");
 }
 
-/* Conclusion priority is Open > Unfiltered > Filtered > Open|Filtered > Closed. */
-static t_result	get_conclusion(const t_port_result *pr)
+/* Is `wanted` one of the first `nb` results of this port? */
+static int	has_result(const t_port_result *pr, int nb, t_result wanted)
 {
-	for (int s = 0; s < NB_SCAN_TYPES; s++)
-		if (pr->res[s] == RES_OPEN)
-			return (RES_OPEN);
-	for (int s = 0; s < NB_SCAN_TYPES; s++)
-		if (pr->res[s] == RES_UNFILTERED)
-			return (RES_UNFILTERED);
-	for (int s = 0; s < NB_SCAN_TYPES; s++)
-		if (pr->res[s] == RES_FILTERED)
-			return (RES_FILTERED);
-	for (int s = 0; s < NB_SCAN_TYPES; s++)
-		if (pr->res[s] == RES_OPEN_FILTERED)
-			return (RES_OPEN_FILTERED);
-	return (RES_CLOSED);
+	for (int s = 0; s < nb; s++)
+		if (pr->res[s] == wanted)
+			return (1);
+	return (0);
 }
 
-/* Print one table row with results for all requested scans */
+/* Open > Closed > Filtered > Open|Filtered > Closed (UDP only) > Unfiltered.
+** UDP is the last slot: a closed UDP port says nothing about the TCP port, so it
+** must not hide a Filtered TCP result. */
+static t_result	get_conclusion(const t_port_result *pr)
+{
+	if (has_result(pr, NB_SCAN_TYPES, RES_OPEN))
+		return (RES_OPEN);
+	if (has_result(pr, NB_SCAN_TYPES - 1, RES_CLOSED))
+		return (RES_CLOSED);
+	if (has_result(pr, NB_SCAN_TYPES, RES_FILTERED))
+		return (RES_FILTERED);
+	if (has_result(pr, NB_SCAN_TYPES, RES_OPEN_FILTERED))
+		return (RES_OPEN_FILTERED);
+	if (has_result(pr, NB_SCAN_TYPES, RES_CLOSED))
+		return (RES_CLOSED);
+	return (RES_UNFILTERED);
+}
+
+/* Print one port: at most SCANS_PER_LINE results per line, and the conclusion
+** at the end of the last line. */
 static void	print_port_row(const t_nmap *cfg, const t_port_result *pr, t_result conclusion)
 {
-	printf("%-6u %-15s", pr->port, get_service_name(pr->port, cfg));
+	int	count = 0;
+	int	width = 0;
+
+	printf("%-6u %-28s ", pr->port, get_service_name(pr->port, cfg));
 	for (int s = 0; s < NB_SCAN_TYPES; s++)
 	{
-		if (cfg->scans & g_scan_order[s])
+		if (!(cfg->scans & g_scan_order[s]))
+			continue ;
+		if (count > 0 && count % SCANS_PER_LINE == 0)
 		{
-			if (pr->res[s] == RES_NONE)
-				printf(" %s(-)", scan_name(g_scan_order[s]));
-			else
-				printf(" %s(%s)", scan_name(g_scan_order[s]), result_name(pr->res[s]));
+			printf("\n%-36s", "");
+			width = 0;
 		}
+		width += printf("%s(%s) ", scan_name(g_scan_order[s]), result_name(pr->res[s]));
+		count++;
 	}
-	printf(" %s\n", result_name(conclusion));
+	printf("%*s%s\n", RESULTS_WIDTH - width, "", result_name(conclusion));
 }
 
 /* Print table of ports with the given conclusion status */
@@ -93,9 +115,11 @@ static void	print_table(const t_nmap *cfg, const t_port_result *results,
 			if (!header_printed)
 			{
 				printf("%s\n", title);
-				printf("Port Service Name (if applicable) Results");
-				printf("%*s Conclusion\n", 30, "");
-				printf("----------------------------------------------------------------------------\n");
+				printf("%-6s %-28s %-*s%s\n", "Port", "Service Name (if applicable)",
+					RESULTS_WIDTH, "Results", "Conclusion");
+				for (int c = 0; c < TABLE_WIDTH; c++)
+					putchar('-');
+				putchar('\n');
 				header_printed = 1;
 			}
 			print_port_row(cfg, &results[i], conclusion);
@@ -113,38 +137,48 @@ static void	print_results(const t_nmap *cfg, struct in_addr target, const t_port
 	print_table(cfg, results, RES_CLOSED);
 }
 
+/* Scan one target and print its report. */
+static int	scan_target(const t_nmap *cfg, struct in_addr target, t_port_result *results)
+{
+	double	start;
+	double	finish;
+
+	printf("Scanning..\n");
+	fflush(stdout);
+	if (now_sec(&start) < 0)
+		return (-1);
+	if (run_scan(cfg, target, results) < 0)
+	{
+		printf("\n");
+		fflush(stdout);
+		fprintf(stderr, "ft_nmap: scan of %s failed\n", inet_ntoa(target));
+		return (-1);
+	}
+	if (now_sec(&finish) < 0)
+		return (-1);
+	printf("\nScan took %.5f secs\n", finish - start);
+	print_results(cfg, target, results);
+	return (0);
+}
+
+/* A target that fails does not stop the next ones, but the final code is an error. */
 static int	scan_all(const t_nmap *cfg)
 {
 	t_port_result	*results;
-	double			start;
-	double			finish;
+	int				sock;
 	int				ret = 0;
 
+	/* Check the privileges once, to not repeat the same error for every target */
+	sock = open_raw_socket(IPPROTO_TCP);
+	if (sock < 0)
+		return (-1);
+	close(sock);
 	results = calloc((size_t)cfg->nb_ports, sizeof(*results));
 	if (!results)
 		return (perror("ft_nmap: calloc"), -1);
-	for (size_t t = 0; t < cfg->nb_targets && ret == 0; t++)
-	{
-		printf("Scanning..");
-		fflush(stdout);
-		if (now_sec(&start) < 0)
-		{
+	for (size_t t = 0; t < cfg->nb_targets; t++)
+		if (scan_target(cfg, cfg->targets[t].addr, results) < 0)
 			ret = -1;
-			break ;
-		}
-		ret = run_scan(cfg, cfg->targets[t].addr, results);
-		if (ret == 0)
-		{
-			if (now_sec(&finish) < 0)
-				ret = -1;
-			else
-			{
-				printf("\n");
-				printf("Scan took %.5f secs\n", finish - start);
-				print_results(cfg, cfg->targets[t].addr, results);
-			}
-		}
-	}
 	free(results);
 	return (ret);
 }

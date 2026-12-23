@@ -11,7 +11,14 @@ static long	take_job(t_job_ctx *ctx)
 	if (rc != 0)
 		return (fprintf(stderr, "ft_nmap: pthread_mutex_lock failed: %s\n", strerror(rc)), -2);
 	if (!ctx->error && ctx->next_job < ctx->nb_jobs)
+	{
 		job = (long)ctx->next_job++;
+		if (job % (long)(ctx->nb_jobs / PROGRESS_DOTS + 1) == 0)
+		{
+			putchar('.');
+			fflush(stdout);
+		}
+	}
 	rc = pthread_mutex_unlock(&ctx->lock);
 	if (rc != 0)
 		return (fprintf(stderr, "ft_nmap: pthread_mutex_unlock failed: %s\n", strerror(rc)), -2);

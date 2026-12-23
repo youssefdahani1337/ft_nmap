@@ -4,7 +4,8 @@
 # include "packet.h"
 # include <pcap/pcap.h>
 
-# define SCAN_TIMEOUT_MS	1000	/* wait for a reply this long per attempt */
+# define TCP_TIMEOUT_MS		500		/* wait for a reply this long per attempt */
+# define UDP_TIMEOUT_MS		1000	/* longer: hosts limit their ICMP errors to ~1/s */
 # define SCAN_RETRIES		1		/* extra attempts after the first one */
 # define SNAPLEN			256		/* enough for eth + ip + icmp + inner ip + l4 */
 # define PCAP_READ_MS		50		/* pcap read timeout (keeps loops responsive) */
